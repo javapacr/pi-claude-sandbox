@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+
 import {
   type ExtensionAPI,
   type ExtensionContext,
@@ -13,7 +15,6 @@ import {
   type Component,
   type TUI,
 } from "@earendil-works/pi-tui";
-import { homedir } from "node:os";
 
 import {
   DEFAULT_CONFIG,
