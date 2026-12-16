@@ -114,6 +114,26 @@ Note below that the order of precedence for filesystem read and write are opposi
 }
 ```
 
+#### Using agent-browser under `allowBrowserProcess`
+
+Chrome's own macOS sandbox cannot start inside `sandbox-exec`, so Chrome must
+run with `--no-sandbox`. agent-browser compares the launch settings each
+command carries (flags, environment and `~/.agent-browser/config.json`) with
+the running browser and relaunches the browser when one differs. A command
+without your launch flags, such as a bare `agent-browser --session X get url`,
+therefore relaunches Chrome with the config-file defaults. That relaunch
+closes the session's Chrome, and without `--no-sandbox` the new Chrome fails
+to start (`Chrome exited early … Hint: try --args "--no-sandbox"`), so the
+session is left with no browser (`✗ CDP connection closed`).
+
+The daemon and Chrome do outlive the bash command that started them. To keep
+the session alive:
+
+- pass the same `--args "--no-sandbox"`, `--profile` and `--headed` on every
+  agent-browser call, not only on `open`; or
+- use a dedicated `--config <file>` whose `args` include `--no-sandbox`, on
+  every call.
+
 #### Usage
 
 ```
