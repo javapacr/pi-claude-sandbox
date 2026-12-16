@@ -13,8 +13,8 @@ importers:
   .:
     dependencies:
       '@carderne/sandbox-runtime':
-        specifier: github:javapacr/sandbox-runtime#935c2ba81d42dce843e598c63cc8d1d7907a6279
-        version: https://codeload.github.com/javapacr/sandbox-runtime/tar.gz/935c2ba81d42dce843e598c63cc8d1d7907a6279
+        specifier: github:javapacr/sandbox-runtime#8f3e0a053607faae187b6088ec4ec6c5e5306707
+        version: https://codeload.github.com/javapacr/sandbox-runtime/tar.gz/8f3e0a053607faae187b6088ec4ec6c5e5306707
     devDependencies:
       '@earendil-works/pi-coding-agent':
         specifier: ^0.80.0
@@ -150,8 +150,8 @@ packages:
     resolution: {integrity: sha512-Nq8OhGWiZIZGV6hLHoyAKLLcJihP/xFeBMGJoUrxTX2psI8dCifzLhZISFb+VWS3wFMRDmCGw5R+dOySCqPLhw==}
     engines: {node: '>=6.9.0'}
 
-  '@carderne/sandbox-runtime@https://codeload.github.com/javapacr/sandbox-runtime/tar.gz/935c2ba81d42dce843e598c63cc8d1d7907a6279':
-    resolution: {gitHosted: true, integrity: sha512-7Y19aXaopwAcl5Y6CpT7UfZGrw0m2J2WyIbNv+LYguvneoMHy8ub6slbonqbgHSc5zz4CJL/BFg25IjVBEBAEA==, tarball: https://codeload.github.com/javapacr/sandbox-runtime/tar.gz/935c2ba81d42dce843e598c63cc8d1d7907a6279}
+  '@carderne/sandbox-runtime@https://codeload.github.com/javapacr/sandbox-runtime/tar.gz/8f3e0a053607faae187b6088ec4ec6c5e5306707':
+    resolution: {gitHosted: true, integrity: sha512-AN9PN+Aaf17Ip8APtr3XFo4ey+Aj17XE4V+4MaD01sIPU+ignEEtR7OKG46ZmfT6c5A/tJQX68Lr8qisiEpaGw==, tarball: https://codeload.github.com/javapacr/sandbox-runtime/tar.gz/8f3e0a053607faae187b6088ec4ec6c5e5306707}
     version: 0.0.72
     engines: {node: '>=20.11.0'}
     hasBin: true
@@ -1295,7 +1295,7 @@ snapshots:
 
   '@babel/runtime@7.29.7': {}
 
-  '@carderne/sandbox-runtime@https://codeload.github.com/javapacr/sandbox-runtime/tar.gz/935c2ba81d42dce843e598c63cc8d1d7907a6279':
+  '@carderne/sandbox-runtime@https://codeload.github.com/javapacr/sandbox-runtime/tar.gz/8f3e0a053607faae187b6088ec4ec6c5e5306707':
     dependencies:
       '@pondwader/socks5-server': 1.0.10
       commander: 12.1.0
