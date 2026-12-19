@@ -298,4 +298,4 @@ This repo is a fork rebuilt on [carderne/pi-sandbox](https://github.com/carderne
 
 The runtime currently follows upstream (`@carderne/sandbox-runtime` from npm). The `javapacr/sandbox-runtime` fork, which adds Chrome's startup sysctl reads under `allowBrowserProcess`, is based on v0.0.72. It needs a resync to v0.0.82 or later before this repo can pin it again; see `docs/upstream-sync.md`.
 
-Future upstream sync is a plain `git fetch upstream && git merge`; conflicts are expected only in the divergence lines listed above. The previous lineage (base v0.6.8) is preserved at tag `pre-resync-v0.9.0`, and the legacy single-file lineage at tag `legacy-single-file`.
+Future upstream sync is a plain `git fetch upstream && git merge`; conflicts are expected only in the divergence lines listed above. The previous lineage (base v0.6.8, tip `ba26181`) stays in history as the second parent of the rebuild's `-s ours` merge, and the legacy single-file lineage at tag `legacy-single-file`.

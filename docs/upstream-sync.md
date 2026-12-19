@@ -55,7 +55,8 @@ checklist:
 
 The divergence layer is authored against an upstream tip **frozen at
 `feba36f`** (v0.9.0). The previous freeze point was `31fa506` (v0.6.8); that
-lineage is preserved at tag `pre-resync-v0.9.0`. Frozen means *chosen deliberate base*, not a permanent pin —
+lineage (tip `ba26181`) stays reachable as the second parent of the rebuild's
+`-s ours` merge. Frozen means *chosen deliberate base*, not a permanent pin —
 that's what makes later merges cheap.
 
 Re-freezing (advancing the base):
@@ -120,8 +121,6 @@ Legacy tags (history preserved when `unified` replaced `main`; do not delete):
   era, plus its lockfile). Also holds the only legacy-only doc,
   `docs/upstream-bug-getconfigpaths-ignores-agent-dir.md` — reachable via
   `git show legacy-single-file:docs/…` if that bug resurfaces.
-- `pre-resync-v0.9.0` — the `main` tip (`ba26181`) before the 2026-12-19
-  rebuild on upstream v0.9.0.
 - `pre-unify-main` — the pre-force-push `main` (the manual runtime pin bump);
   the state the user's machine ran immediately before reunification.
 
@@ -137,7 +136,9 @@ upstream workflows are deliberately not restored.
   `upstream/main` and the divergence commits re-applied: D1, D3, D5 and the
   docs as cherry-picks; D6/D7/D10 as one squashed port adapted to upstream's
   prompt-queue hooks (`PermissionRequestHooks`), session-cwd path resolution
-  (#139), project trust (#90) and `network.disabled` (#134). D2 suspended (see
+  (#139), project trust (#90) and `network.disabled` (#134). The old `main`
+  was then merged in with `-s ours` (tree unchanged), so the rebuild lands as
+  an ordinary merge into `main` with no force-push. D2 suspended (see
   the inventory). Gates in a Linux container: fmt, lint, tsc green; tests
   116 pass / 1 fail, and that failure (`access-tools` "denyRead inside an
   allowed area…") also fails on pristine upstream in the same container. The
