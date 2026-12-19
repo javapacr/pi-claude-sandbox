@@ -1,7 +1,8 @@
 # Upstream sync protocol
 
 This repo (`javapacr/pi-claude-sandbox`) is a fork reunified with upstream
-[`carderne/pi-sandbox`](https://github.com/carderne/pi-sandbox) on 2026-09-12.
+[`carderne/pi-sandbox`](https://github.com/carderne/pi-sandbox) on 2026-09-12,
+and rebuilt on upstream v0.9.0 (`feba36f`) on 2026-12-19.
 The old fork history was doubly grafted (carderne → disconnected → tuansondinh
 v0.6.0 → disconnected → our single-file 1389-line `index.ts`). The current
 `main` was instead rebuilt off upstream `main` at `31fa506` (v0.6.8) with a
@@ -13,7 +14,7 @@ Future upstream updates are a plain merge:
 
 ```sh
 git fetch upstream
-git log 31fa506..upstream/main --oneline   # review what's coming
+git log feba36f..upstream/main --oneline   # review what's coming
 git merge upstream/main
 ```
 
@@ -33,13 +34,13 @@ file pointers are the sync-time checklist.
 
 | # | Divergence | Where |
 |---|---|---|
-| D1 | Fork identity — package `pi-claude-sandbox` v0.7.2, javapacr repo URLs, README fork section | `package.json`, `README.md` |
-| D2 | Runtime pin — `@carderne/sandbox-runtime` resolved to `github:javapacr/sandbox-runtime#935c2ba` (fork = upstream v0.0.72 sync + allowedIPs closure port, committed dist) | `package.json`, `pnpm-lock.yaml` |
+| D1 | Fork identity — package `pi-claude-sandbox` v0.9.1, javapacr repo URLs, README fork section | `package.json`, `README.md` |
+| D2 | Runtime pin — **suspended since the v0.9.0 rebuild**: `@carderne/sandbox-runtime` follows upstream (`^0.0.81` from npm). The `javapacr/sandbox-runtime` fork (last pin `8f3e0a0` = upstream v0.0.72 + allowedIPs + Chrome startup sysctl reads under `allowBrowserProcess`) must be resynced to upstream v0.0.82+ and its dist rebuilt before re-pinning; pairing v0.9.0 with the v0.0.72 runtime would drop the denyRead fixes (#32, #33) and silently ignore newer options (`allowProcessSignals`, `denyMandatoryCwdFiles`) | `package.json`, `pnpm-lock.yaml` |
 | D3 | Tildified config-path display — `~/…` paths in hints and the `/sandbox` render | `src/ui.ts` (`tildify`) |
 | D5 | Exec-level hardening — `isSocksProxyReady` SOCKS5 probe, `ssh()` + `GIT_SSH_COMMAND` proxy preamble, `fixShellQuoteBangEscape`, keep-alive (30s tick / 250ms grace / 60min cap), `withTimeout`, `retryBashCommand` (upstream `waitForChildProcess` kept verbatim), `ORIGINAL_COMMAND_SYMBOL` stamp | `src/sandbox-runtime.ts` |
-| D6 | Write-grant flow — denyWrite-wins pre-check + notify + tildified dual-path hints (bash path, additive), single auto-retry after grant (`autoRetriedToolCallIds`) | `src/extension.ts`, `src/hook-mode.ts` |
+| D6 | Write-grant flow (deliberately re-adds what upstream #112 removed; saves go through upstream's `PermissionRequestHooks` prompt queue) — denyWrite-wins pre-check + notify + tildified dual-path hints (bash path, additive), single auto-retry after grant (`autoRetriedToolCallIds`) | `src/extension.ts`, `src/hook-mode.ts` |
 | D7 | Session wiring + richer block-path extraction — keep-alive/`withTimeout` on session hooks (10s timeouts on init/reset); `extractBlockedWritePath` (child tools, "line N", `~` paths) consolidated and re-exported from `src/policy.ts` | `src/extension.ts`, `src/policy.ts`, `src/sandbox-runtime.ts` |
-| D10 | Hook mode — `compat.registerBashTool: false` in sandbox.json → skip bash registration and mutate `event.input.command` in `tool_call` (legacy wrap architecture). Exists because pi-patty-bg-tasks ALSO registers bash (name collision = pi exits at load). Upstream default (undefined) stays byte-equivalent to upstream behavior | `src/config.ts`, `src/hook-mode.ts` |
+| D10 | Hook mode — `compat.registerBashTool: false` in the **global** sandbox.json (decided at load, before project trust is known) → skip bash registration and mutate `event.input.command` in `tool_call` (legacy wrap architecture). Exists because pi-patty-bg-tasks ALSO registers bash (name collision = pi exits at load). Upstream default (undefined) stays byte-equivalent to upstream behavior | `src/config.ts`, `src/hook-mode.ts` |
 
 Two follow-up commits are part of the same layer and belong to the sync
 checklist:
@@ -53,8 +54,9 @@ checklist:
 ## Freeze model
 
 The divergence layer is authored against an upstream tip **frozen at
-`31fa506`** (v0.6.8, 2026-09-08 — "isolate sandbox managers between agent
-sessions", #84). Frozen means *chosen deliberate base*, not a permanent pin —
+`feba36f`** (v0.9.0). The previous freeze point was `31fa506` (v0.6.8); that
+lineage (tip `ba26181`) stays reachable as the second parent of the rebuild's
+`-s ours` merge. Frozen means *chosen deliberate base*, not a permanent pin —
 that's what makes later merges cheap.
 
 Re-freezing (advancing the base):
@@ -126,3 +128,19 @@ Push flow: commit on `main`, push `origin` (ssh alias
 `git@github-javapacr:javapacr/pi-claude-sandbox.git`; https push via
 `gh auth token` works in-sandbox). The fork runs gates locally — the dropped
 upstream workflows are deliberately not restored.
+
+## Rebuild log
+
+- **2026-12-19 — rebuilt on upstream v0.9.0 (`feba36f`).** `main` was 44
+  commits behind. Instead of a merge, the branch was reset onto
+  `upstream/main` and the divergence commits re-applied: D1, D3, D5 and the
+  docs as cherry-picks; D6/D7/D10 as one squashed port adapted to upstream's
+  prompt-queue hooks (`PermissionRequestHooks`), session-cwd path resolution
+  (#139), project trust (#90) and `network.disabled` (#134). The old `main`
+  was then merged in with `-s ours` (tree unchanged), so the rebuild lands as
+  an ordinary merge into `main` with no force-push. D2 suspended (see
+  the inventory). Gates in a Linux container: fmt, lint, tsc green; tests
+  116 pass / 1 fail, and that failure (`access-tools` "denyRead inside an
+  allowed area…") also fails on pristine upstream in the same container. The
+  unsandboxed macOS checks (session-isolation, hook-mode probe) are still
+  pending.

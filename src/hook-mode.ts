@@ -21,7 +21,7 @@ import {
   fixShellQuoteBangEscape,
   retryBashCommand,
 } from "./sandbox-runtime.ts";
-import { promptWriteBlock, tildify } from "./ui.ts";
+import { type PermissionRequestHooks, promptWriteBlock, tildify } from "./ui.ts";
 
 /**
  * Hook mode (divergence D10): coexist with extensions that ALSO register a
@@ -44,11 +44,11 @@ export interface WriteGrantContext {
   loadConfig: (cwd: string) => SandboxConfig;
   getConfigPaths: (cwd: string) => { projectPath: string; globalPath: string };
   effectiveWritePaths: (cwd: string) => string[];
-  applyWriteChoice: (
-    choice: "session" | "project" | "global",
-    value: string,
-    cwd: string,
-  ) => Promise<void>;
+  /**
+   * Prompt hooks for a write grant: re-check inside the prompt queue and save
+   * the chosen scope (upstream's prompt-queue contract).
+   */
+  writePromptHooks: (path: string, cwd: string) => PermissionRequestHooks;
   refreshSandbox: (cwd: string) => Promise<void>;
   originalCommands: Map<string, string>;
   autoRetried: Set<string>;
@@ -86,7 +86,7 @@ export async function handleBlockedWrite(
     return { kind: "pass-through" };
   }
 
-  const path = canonicalizePath(blockedPathRaw);
+  const path = canonicalizePath(blockedPathRaw, cwd);
   const config = g.loadConfig(cwd);
   const { projectPath, globalPath } = g.getConfigPaths(cwd);
 
@@ -94,7 +94,7 @@ export async function handleBlockedWrite(
   // misleading because the OS sandbox would still block the write. Surface the
   // conflict before prompting so the user (and LLM) can edit denyWrite by hand
   // or skip the operation.
-  if (matchesPattern(path, config.filesystem?.denyWrite ?? [])) {
+  if (matchesPattern(path, config.filesystem?.denyWrite ?? [], cwd)) {
     ctx.ui.notify(
       `⚠️ "${path}" matches a denyWrite rule. denyWrite always wins over allowWrite — grant cannot help here. Edit denyWrite manually if needed.`,
       "warning",
@@ -117,11 +117,17 @@ export async function handleBlockedWrite(
     path,
     allowWrite: g.effectiveWritePaths(cwd),
     denyWrite: config.filesystem?.denyWrite ?? [],
+    baseCwd: cwd,
     prompt: (promptPath) =>
-      promptWriteBlock(g.pi, ctx, promptPath, config.permissionPromptTimeoutSeconds),
-    saveWritePermission: (choice, value) => g.applyWriteChoice(choice, value, cwd),
+      promptWriteBlock(
+        g.pi,
+        ctx,
+        promptPath,
+        config.permissionPromptTimeoutSeconds,
+        g.writePromptHooks(promptPath, cwd),
+      ),
   });
-  if (writePermission.action === "deny") {
+  if (writePermission.action === "deny" || writePermission.action === "abort") {
     g.originalCommands.delete(toolCallId);
     return { kind: "pass-through" };
   }

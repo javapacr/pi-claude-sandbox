@@ -1,6 +1,6 @@
 {
   "name": "pi-claude-sandbox",
-  "version": "0.7.2",
+  "version": "0.9.1",
   "description": "Claude-style OS-level sandboxing for pi with interactive permission prompts. Coexists with pi-tool-display and other bash-overriding extensions. Forked from carderne/pi-sandbox, then forked by javapacr for profile-aware config handling and documentation fixes.",
   "keywords": [
     "pi-package",
@@ -39,11 +39,12 @@
     "ci:test": "pnpm test"
   },
   "dependencies": {
-    "@carderne/sandbox-runtime": "github:javapacr/sandbox-runtime#8f3e0a053607faae187b6088ec4ec6c5e5306707"
+    "@carderne/sandbox-runtime": "^0.0.81"
   },
   "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "^0.80.0",
-    "@earendil-works/pi-tui": "*"
+    "@earendil-works/pi-coding-agent": "^1.5.2",
+    "@earendil-works/pi-tui": "^1.5.2",
+    "typebox": "*"
   },
   "peerDependenciesMeta": {
     "@earendil-works/pi-coding-agent": {
@@ -51,8 +52,8 @@
     }
   },
   "devDependencies": {
-    "@earendil-works/pi-coding-agent": "^0.80.0",
-    "@earendil-works/pi-tui": "^0.80.0",
+    "@earendil-works/pi-coding-agent": "^1.5.2",
+    "@earendil-works/pi-tui": "^1.5.2",
     "@types/node": "^24",
     "oxfmt": "^0.47.0",
     "oxlint": "^1.62.0",
@@ -62,7 +63,15 @@
   "pnpm": {
     "overrides": {
       "minimatch": ">=10.2.1",
-      "lodash-es": ">=4.18.1"
+      "lodash-es": ">=4.18.1",
+      "brace-expansion@>=4.0.0 <5.0.8": ">=5.0.8",
+      "undici@>=8.0.0 <8.9.0": ">=8.9.0",
+      "brace-expansion@>=4.0.0 <5.0.9": ">=5.0.9",
+      "undici@>=8.1.0 <8.10.2": ">=8.10.2",
+      "undici@>=8.0.0 <8.10.2": ">=8.10.2",
+      "brace-expansion@>=4.0.0 <5.0.12": ">=5.0.12",
+      "brace-expansion@>=4.0.0 <5.0.11": ">=5.0.11",
+      "brace-expansion@>=4.0.0 <5.0.10": ">=5.0.10"
     }
   }
 }
