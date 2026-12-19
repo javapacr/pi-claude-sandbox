@@ -1,2 +1,7 @@
 minimumReleaseAgeExclude:
   - "@carderne/sandbox-runtime"
+# Git-hosted runtime (javapacr fork, see docs/upstream-sync.md D2): its
+# `prepare` script only runs husky; dist is committed, nothing is built.
+# pnpm needs the exact tarball spec here, so bump this with every repin.
+onlyBuiltDependencies:
+  - "@carderne/sandbox-runtime@https://codeload.github.com/javapacr/sandbox-runtime/tar.gz/ce6854cb6bb8e144c7fd1d36ec5ef336b112067c"
