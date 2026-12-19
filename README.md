@@ -286,14 +286,16 @@ by Mario Zechner, used under the
 
 ## Fork: javapacr/pi-claude-sandbox
 
-This repo is a fork reunified with [carderne/pi-sandbox](https://github.com/carderne/pi-sandbox), whose base is frozen at `31fa506` (= v0.6.8). On top of that clean base it carries a small divergence layer:
+This repo is a fork rebuilt on [carderne/pi-sandbox](https://github.com/carderne/pi-sandbox), with its base frozen at `feba36f` (= v0.9.0). On top of that clean base it carries a small divergence layer:
 
-- **Fork identity** — package name `pi-claude-sandbox`, v0.7.2, javapacr authorship and repo URLs.
-- **Runtime pin** — `@carderne/sandbox-runtime` resolved to the `javapacr/sandbox-runtime` fork at `935c2ba` (synced to upstream v0.0.72, with committed `dist/`).
-- **Keep-alive / timeouts / SOCKS-readiness** hardening.
-- **Retry-after-grant** plus a richer set of blocked-write regexes.
+- **Fork identity**: package name `pi-claude-sandbox`, v0.9.1, javapacr repo URLs.
+- **Keep-alive, timeouts and SOCKS-readiness** hardening, plus `GIT_SSH_COMMAND` routing for git over ssh on macOS.
+- **Retry-after-grant**: a bash write blocked by the sandbox prompts for `allowWrite` and auto-retries once, with a richer set of blocked-write regexes. Upstream removed this inference in #112 (see "What it does" above); the fork keeps it deliberately.
+- **Hook mode** (`compat.registerBashTool: false` in the global `sandbox.json`) for coexisting with other extensions that register a bash tool.
 - **`ORIGINAL_COMMAND_SYMBOL` stamp** of the original bash command on `event.input` before sandbox-wrapping.
 - **Tildified config paths** in UI display strings.
 - **Ported tests** from the legacy single-file lineage.
 
-Future upstream sync is a plain `git fetch upstream && git merge`; conflicts are expected only in the divergence lines listed above. The legacy single-file lineage is preserved at tag `legacy-single-file`.
+The runtime currently follows upstream (`@carderne/sandbox-runtime` from npm). The `javapacr/sandbox-runtime` fork, which adds Chrome's startup sysctl reads under `allowBrowserProcess`, is based on v0.0.72. It needs a resync to v0.0.82 or later before this repo can pin it again; see `docs/upstream-sync.md`.
+
+Future upstream sync is a plain `git fetch upstream && git merge`; conflicts are expected only in the divergence lines listed above. The previous lineage (base v0.6.8) is preserved at tag `pre-resync-v0.9.0`, and the legacy single-file lineage at tag `legacy-single-file`.
