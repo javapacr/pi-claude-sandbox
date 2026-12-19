@@ -185,6 +185,11 @@ export function clearSessionAllowances(allowances: SessionAllowances): void {
   allowances.writePaths.length = 0;
 }
 
+// The blocked-write extraction (child-tool coverage, ~-paths) lives in
+// policy.ts; re-exported here so this module's public surface keeps its
+// historical shape.
+export { extractBlockedWritePath } from "./policy.ts";
+
 /**
  * Probe a TCP port for a SOCKS5 no-auth handshake: connect, send the greeting
  * (5, 1, 0), and expect a (5, 0) selection reply. Resolves false on any

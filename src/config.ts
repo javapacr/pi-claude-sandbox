@@ -4,6 +4,18 @@ import { dirname, join } from "node:path";
 import { type SandboxRuntimeConfig } from "@carderne/sandbox-runtime";
 import { CONFIG_DIR_NAME, getAgentDir } from "@earendil-works/pi-coding-agent";
 
+/**
+ * Compatibility switches for coexisting with other bash-tool-registering
+ * extensions (e.g. pi-patty-bg-tasks). Without hook mode, two bash tool
+ * registrants make pi exit at load; setting `registerBashTool: false` skips
+ * registering the sandboxed bash tool and instead wraps the shared command in
+ * place so whatever bash tool is registered runs it sandboxed.
+ */
+export interface CompatOptions {
+  /** Register the sandboxed bash tool (default true/undefined = register). */
+  registerBashTool?: boolean;
+}
+
 export type SandboxConfig = Omit<SandboxRuntimeConfig, "network" | "filesystem"> & {
   /**
    * `denyMandatoryCwdFiles` is added to @carderne/sandbox-runtime by PR #21.
@@ -20,6 +32,7 @@ export type SandboxConfig = Omit<SandboxRuntimeConfig, "network" | "filesystem">
   sandboxUserShell?: boolean;
   enableAccessRequestTool?: boolean;
   permissionPromptTimeoutSeconds?: number;
+  compat?: CompatOptions;
   network?: NonNullable<SandboxRuntimeConfig["network"]> & {
     allowUnauthenticatedSocksProxy?: boolean;
     /** Route ordinary `ssh` commands through the sandbox SOCKS proxy. */
@@ -91,6 +104,9 @@ function mergeObjects(base: SandboxConfig, overrides: SandboxConfigFile): Sandbo
     filesystem: overrides.filesystem
       ? ({ ...base.filesystem, ...overrides.filesystem } as FilesystemConfig)
       : base.filesystem,
+    compat: overrides.compat
+      ? ({ ...base.compat, ...overrides.compat } as NonNullable<SandboxConfig["compat"]>)
+      : base.compat,
   };
 }
 

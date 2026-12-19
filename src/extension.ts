@@ -1,7 +1,8 @@
 import { createSandboxManager } from "@carderne/sandbox-runtime";
-import { type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { type AgentToolResult, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
   createBashToolDefinition,
+  isBashToolResult,
   isToolCallEventType,
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
@@ -17,22 +18,34 @@ import {
   type SandboxConfig,
 } from "./config.ts";
 import {
+  handleBlockedWrite,
+  wireHookMode,
+  type MutateStep,
+  type WriteGrantContext,
+} from "./hook-mode.ts";
+import {
   canonicalizePath,
   decideReadPolicy,
   domainIsAllowed,
+  extractBlockedWritePath,
   extractDomainsFromCommand,
   matchesPattern,
   resolveWritePermission,
 } from "./policy.ts";
 import {
+  armKeepAlive,
   createSandboxedBashOps,
   initializeSandbox,
+  releaseKeepAlive,
+  releaseKeepAliveWithGrace,
+  stampOriginalCommand,
   updateSandboxConfig,
   resolveAllowances,
   type SessionAllowances,
   supportsNodeEnvProxy,
   supportsSandboxPlatform,
   clearSessionAllowances,
+  withTimeout,
 } from "./sandbox-runtime.ts";
 import {
   cancelPermissionPrompts,
@@ -63,10 +76,26 @@ export default function (pi: ExtensionAPI) {
   // bash tool against the session cwd, so this cwd is never used to run commands.
   const localBash = createBashToolDefinition(process.cwd());
 
+  // D10 hook mode: when another extension registers a bash tool (e.g.
+  // pi-patty-bg-tasks), skip registering ours (two bash registrants make pi
+  // exit at load) and instead wrap the shared bash command in place. Tool
+  // registration happens at load, before project trust is known, so only the
+  // global (profile) config can switch this on.
+  const hookMode = loadConfig(process.cwd(), false).compat?.registerBashTool === false;
+
   let sandboxEnabled = false;
   let sandboxInitialized = false;
   let projectTrusted = false;
   const allowances: SessionAllowances = { domains: [], readPaths: [], writePaths: [] };
+  // Stashed in the bash tool_call handler before any wrap mutation, so the
+  // bash write-block auto-retry can re-execute the user's original command
+  // exactly once per tool call with the newly granted policy.
+  const originalCommandsByToolCallId = new Map<string, string>();
+  const autoRetriedToolCallIds = new Set<string>();
+  // Set when hook mode is active. The main bash tool_call handler calls this at
+  // the END of its bash branch, so stamping runs before the wrap mutation
+  // within a single handler (see wireHookMode in hook-mode.ts).
+  let mutateStep: MutateStep | undefined;
 
   const effectiveAllowances = (cwd: string) =>
     resolveAllowances(loadConfig(cwd, projectTrusted), allowances);
@@ -154,13 +183,18 @@ export default function (pi: ExtensionAPI) {
     }
 
     try {
-      await initializeSandbox(sandboxManager, config, allowances, ctx.cwd);
+      await withTimeout(
+        initializeSandbox(sandboxManager, config, allowances, ctx.cwd),
+        10_000,
+        "Sandbox initialize",
+      );
       if (setProxyEnvironment && supportsNodeEnvProxy(process.versions.node)) {
         process.env.NODE_USE_ENV_PROXY ??= "1";
       }
       resetPermissionPrompts(pi);
       sandboxEnabled = true;
       sandboxInitialized = true;
+      armKeepAlive(); // I-1: keep the host event loop warm so the manager stays valid
       warnIfAllDomainsAllowed(ctx, config);
       warnIfLinuxUnenforcedGlobs(ctx, config);
       updateStatus(ctx, config);
@@ -185,8 +219,9 @@ export default function (pi: ExtensionAPI) {
 
     cancelPermissionPrompts(pi);
     if (sandboxInitialized) {
+      releaseKeepAlive(); // I-1: hard release on disable
       try {
-        await sandboxManager.reset();
+        await withTimeout(sandboxManager.reset(), 10_000, "Sandbox reset").catch(() => {});
       } catch {
         // Ignore cleanup errors.
       }
@@ -358,45 +393,102 @@ export default function (pi: ExtensionAPI) {
     });
   }
 
-  pi.registerTool({
-    ...localBash,
-    label: "bash (sandboxed)",
-    async execute(id, params, signal, onUpdate, ctx) {
-      const runBash = () => {
-        const settings = SettingsManager.create(ctx.cwd, undefined, { projectTrusted });
-        const userShellPath = settings.getShellPath();
-        return createBashToolDefinition(ctx.cwd, {
-          operations:
-            sandboxEnabled && sandboxInitialized
-              ? createSandboxedBashOps(
-                  sandboxManager,
-                  userShellPath,
-                  loadConfig(ctx.cwd, projectTrusted).network?.sshProxy !== false,
-                )
-              : undefined,
-          commandPrefix: settings.getShellCommandPrefix(),
-          shellPath: userShellPath,
-        }).execute(id, params, signal, onUpdate, ctx);
-      };
+  const grantContext: WriteGrantContext = {
+    pi,
+    manager: sandboxManager,
+    loadConfig: (cwd) => loadConfig(cwd, projectTrusted),
+    getConfigPaths,
+    effectiveWritePaths,
+    writePromptHooks: (path, cwd) => promptHooks("write", path, cwd),
+    refreshSandbox,
+    originalCommands: originalCommandsByToolCallId,
+    autoRetried: autoRetriedToolCallIds,
+  };
 
-      try {
-        return await runBash();
-      } catch (error) {
-        if (!(error instanceof Error) || !error.message.includes("Operation not permitted")) {
-          throw error;
-        }
-        return {
-          content: [
-            {
-              type: "text",
-              text: `Error: Command failed with OS-level sandbox restriction: ${error.message}`,
-            },
-          ],
-          details: {},
+  if (hookMode) {
+    const wired = wireHookMode(pi, {
+      manager: sandboxManager,
+      getConfig: (cwd) => loadConfig(cwd, projectTrusted),
+      isEnabled: () => sandboxEnabled && sandboxInitialized,
+      grant: grantContext,
+    });
+    mutateStep = wired.mutateStep;
+  } else {
+    pi.registerTool({
+      ...localBash,
+      label: "bash (sandboxed)",
+      async execute(id, params, signal, onUpdate, ctx) {
+        const runBash = () => {
+          const settings = SettingsManager.create(ctx.cwd, undefined, { projectTrusted });
+          const userShellPath = settings.getShellPath();
+          return createBashToolDefinition(ctx.cwd, {
+            operations:
+              sandboxEnabled && sandboxInitialized
+                ? createSandboxedBashOps(
+                    sandboxManager,
+                    userShellPath,
+                    loadConfig(ctx.cwd, projectTrusted).network?.sshProxy !== false,
+                  )
+                : undefined,
+            commandPrefix: settings.getShellCommandPrefix(),
+            shellPath: userShellPath,
+          }).execute(id, params, signal, onUpdate, ctx);
         };
-      }
-    },
-  });
+
+        let result: AgentToolResult<any>;
+        try {
+          result = await runBash();
+        } catch (error) {
+          if (!(error instanceof Error) || !error.message.includes("Operation not permitted")) {
+            throw error;
+          }
+          result = {
+            content: [
+              {
+                type: "text",
+                text: `Error: Command failed with OS-level sandbox restriction: ${error.message}`,
+              },
+            ],
+            details: {},
+          };
+        }
+
+        if (sandboxEnabled && sandboxInitialized && ctx?.hasUI) {
+          const output = result.content
+            .filter((content: any) => content.type === "text")
+            .map((content: any) => content.text)
+            .join("\n");
+          // D6 fork divergence (upstream #112 removed this): detect the blocked
+          // path, pre-check denyWrite, prompt, apply the grant, and auto-retry
+          // once. Shared with hook mode.
+          const outcome = await handleBlockedWrite(grantContext, ctx, output, id);
+
+          if (outcome.kind === "pass-through") {
+            return result;
+          }
+          if (outcome.kind === "result") {
+            return outcome.result;
+          }
+          if (outcome.kind === "allow") {
+            return runBash();
+          }
+          // granted-fallback: grant took effect but the auto-retry still hit a
+          // block. Re-run so the LLM can grant the next blocked path.
+          onUpdate?.({
+            content: [
+              {
+                type: "text",
+                text: `\n--- Write access granted for "${outcome.blockedPath}", retrying ---\n`,
+              },
+            ],
+            details: {},
+          });
+          return runBash();
+        }
+        return result;
+      },
+    });
+  }
 
   pi.on("user_bash", async (event, ctx) => {
     if (!sandboxEnabled || !sandboxInitialized) return;
@@ -444,24 +536,40 @@ export default function (pi: ExtensionAPI) {
     if (!config.enabled) return;
     const { projectPath, globalPath } = getConfigPaths(ctx.cwd);
 
-    if (sandboxInitialized && !config.network?.disabled && isToolCallEventType("bash", event)) {
-      for (const domain of extractDomainsFromCommand(event.input.command)) {
-        if (!domainIsAllowed(domain, effectiveDomains(ctx.cwd))) {
-          const choice = await promptDomainBlock(
-            pi,
-            ctx,
-            domain,
-            config.permissionPromptTimeoutSeconds,
-            promptHooks("domain", domain, ctx.cwd),
-          );
-          if (choice.action === "abort") {
-            return {
-              block: true,
-              reason: `Network access to "${domain}" is blocked (not in allowedDomains).`,
-            };
+    if (sandboxInitialized && isToolCallEventType("bash", event)) {
+      // D7 stamp + stash: before any wrap mutation, record the user's original
+      // command. pi-permissions prefers the stamp so rules evaluate the user's
+      // command, never the wrap plumbing whose inlined seatbelt profile embeds
+      // protected paths.
+      const originalCommand = event.input.command;
+      stampOriginalCommand(event.input, originalCommand);
+      originalCommandsByToolCallId.set(event.toolCallId, originalCommand);
+      armKeepAlive(); // I-1: re-arm on bash activity
+
+      if (!config.network?.disabled) {
+        for (const domain of extractDomainsFromCommand(event.input.command)) {
+          if (!domainIsAllowed(domain, effectiveDomains(ctx.cwd))) {
+            const choice = await promptDomainBlock(
+              pi,
+              ctx,
+              domain,
+              config.permissionPromptTimeoutSeconds,
+              promptHooks("domain", domain, ctx.cwd),
+            );
+            if (choice.action === "abort") {
+              originalCommandsByToolCallId.delete(event.toolCallId);
+              return {
+                block: true,
+                reason: `Network access to "${domain}" is blocked (not in allowedDomains).`,
+              };
+            }
           }
         }
       }
+
+      // D10 hook mode: wrap the command AFTER the stamp/stash/domain checks so
+      // stamping stays first within this one handler. No-op in registered mode.
+      await mutateStep?.(event, ctx);
     }
 
     if (isToolCallEventType("read", event) || isToolCallEventType("edit", event)) {
@@ -527,6 +635,19 @@ export default function (pi: ExtensionAPI) {
     }
   });
 
+  pi.on("tool_result", async (event) => {
+    if (!sandboxEnabled || !sandboxInitialized) return;
+    if (!isBashToolResult(event)) return;
+    const output = event.content
+      .filter((c): c is { type: "text"; text: string } => c.type === "text")
+      .map((c) => c.text)
+      .join("\n");
+    // No block detected: release the stash so it doesn't leak.
+    if (extractBlockedWritePath(output) === null) {
+      originalCommandsByToolCallId.delete(event.toolCallId);
+    }
+  });
+
   pi.on("session_start", async (_event, ctx) => {
     projectTrusted = ctx.isProjectTrusted();
     if (loadConfig(ctx.cwd, projectTrusted).enableAccessRequestTool === true) {
@@ -545,11 +666,18 @@ export default function (pi: ExtensionAPI) {
     await enableSandbox(ctx, true);
   });
 
+  // I-1: graceful release between turns so concurrent host activity isn't cut
+  // short; hard release at shutdown.
+  pi.on("turn_end", async () => {
+    releaseKeepAliveWithGrace();
+  });
+
   pi.on("session_shutdown", async () => {
     cancelPermissionPrompts(pi);
+    releaseKeepAlive(); // I-1: hard release at shutdown
     if (!sandboxInitialized) return;
     try {
-      await sandboxManager.reset();
+      await withTimeout(sandboxManager.reset(), 10_000, "Sandbox reset").catch(() => {});
     } catch {
       // Ignore cleanup errors.
     }
