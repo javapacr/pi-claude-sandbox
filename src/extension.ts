@@ -566,7 +566,6 @@ export default function (pi: ExtensionAPI) {
       const originalCommand = event.input.command;
       stampOriginalCommand(event.input, originalCommand);
       originalCommandsByToolCallId.set(event.toolCallId, originalCommand);
-      commandPolicyGenerations.set(event.toolCallId, policyGeneration);
       armKeepAlive(); // I-1: re-arm on bash activity
 
       if (!config.network?.disabled) {
@@ -581,7 +580,6 @@ export default function (pi: ExtensionAPI) {
             );
             if (choice.action === "abort") {
               originalCommandsByToolCallId.delete(event.toolCallId);
-              commandPolicyGenerations.delete(event.toolCallId);
               return {
                 block: true,
                 reason: `Network access to "${domain}" is blocked (not in allowedDomains).`,
@@ -590,6 +588,11 @@ export default function (pi: ExtensionAPI) {
           }
         }
       }
+
+      // Record the policy generation AFTER the domain prompts: a domain grant
+      // above refreshes the sandbox (bumping the generation) before the command
+      // is wrapped, and must not count as "policy changed since it ran".
+      commandPolicyGenerations.set(event.toolCallId, policyGeneration);
 
       // D10 hook mode: wrap the command AFTER the stamp/stash/domain checks so
       // stamping stays first within this one handler. No-op in registered mode.

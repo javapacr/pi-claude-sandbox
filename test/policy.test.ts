@@ -1,5 +1,5 @@
 import { mkdtempSync, mkdirSync, symlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
@@ -335,5 +335,66 @@ test("extractBlockedWritePath: a later write block is found past a skipped exec 
       "ps > /path/out.txt",
     ),
     "/path/out.txt",
+  );
+});
+
+test("extractBlockedWritePath: denial text a command merely prints is not a write block", () => {
+  const prBody = [
+    "1. The shell prints `bash: <root>/blocked.sh: Operation not permitted`.",
+    "- `bash: /repo/x.sh: Operation not permitted` was the symptom",
+  ].join("\n");
+  assert.equal(extractBlockedWritePath(prBody, "gh pr view 6"), null);
+  assert.equal(
+    extractBlockedWritePath(
+      " * `bash: <path>: Operation not permitted` when the sandbox denies",
+      "sed -n 140,240p src/policy.ts",
+    ),
+    null,
+  );
+  assert.equal(
+    extractBlockedWritePath("log: see bash: /repo/x.sh: Operation not permitted", "cat build.log"),
+    null,
+  );
+  // Placeholder or prose captures are rejected even at line start.
+  assert.equal(extractBlockedWritePath("bash: <root>/x: Operation not permitted"), null);
+  assert.equal(
+    extractBlockedWritePath("bash: see the /repo/x file: Operation not permitted"),
+    null,
+  );
+});
+
+test("extractBlockedWritePath: line-start forms still match", () => {
+  assert.equal(
+    extractBlockedWritePath("ok\n/bin/bash: line 1: /path/out.txt: Operation not permitted\n"),
+    "/path/out.txt",
+  );
+  assert.equal(
+    extractBlockedWritePath(
+      "Error: Command failed with OS-level sandbox restriction: bash: /path/out.txt: Operation not permitted",
+    ),
+    "/path/out.txt",
+  );
+});
+
+test("extractBlockedWritePath: a path the command both writes and runs is a write block", () => {
+  const tool = join(homedir(), ".local/bin/mytool");
+  assert.equal(
+    extractBlockedWritePath(
+      `bash: ${tool}: Operation not permitted`,
+      "echo 'echo hi' > ~/.local/bin/mytool && mytool",
+    ),
+    tool,
+  );
+  assert.equal(
+    extractBlockedWritePath(
+      "bash: /opt/x/run.sh: Operation not permitted",
+      "gen | tee /opt/x/run.sh; /opt/x/run.sh",
+    ),
+    "/opt/x/run.sh",
+  );
+  // fd duplication is not a write target.
+  assert.equal(
+    extractBlockedWritePath("bash: /opt/x/run.sh: Operation not permitted", "/opt/x/run.sh 2>&1"),
+    null,
   );
 });

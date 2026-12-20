@@ -165,19 +165,32 @@ const SCRIPT_RUNNERS = new Set(["bash", "sh", "zsh", "dash", "ksh", "source", ".
  * rough (quotes stripped, no expansion); it only needs to recognise the
  * literal path the shell echoes back in its "Operation not permitted" line.
  */
+function simpleCommands(command: string): string[][] {
+  return command
+    .split(/&&|\|\||[;&|\n()]/)
+    .map((segment) =>
+      (segment.match(/"[^"]*"|'[^']*'|[^\s]+/g) ?? []).map((word) =>
+        word.replace(/^["']|["']$/g, ""),
+      ),
+    );
+}
+
+/** Index of a simple command's argv[0], past env assignments and wrappers. */
+function commandHeadIndex(words: string[]): number {
+  let index = 0;
+  while (
+    index < words.length &&
+    (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[index]!) || COMMAND_WRAPPERS.has(words[index]!))
+  ) {
+    index++;
+  }
+  return index;
+}
+
 function executedPaths(command: string): string[] {
   const executed: string[] = [];
-  for (const segment of command.split(/&&|\|\||[;&|\n()]/)) {
-    const words = (segment.match(/"[^"]*"|'[^']*'|[^\s]+/g) ?? []).map((word) =>
-      word.replace(/^["']|["']$/g, ""),
-    );
-    let index = 0;
-    while (
-      index < words.length &&
-      (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[index]!) || COMMAND_WRAPPERS.has(words[index]!))
-    ) {
-      index++;
-    }
+  for (const words of simpleCommands(command)) {
+    const index = commandHeadIndex(words);
     const head = words[index];
     if (!head || head.startsWith(">") || head.startsWith("<")) continue;
     executed.push(head);
@@ -189,10 +202,29 @@ function executedPaths(command: string): string[] {
   return executed;
 }
 
+/**
+ * Paths a command line writes: `>`, `>>`, `>|` and `&>` redirect targets (fd
+ * duplications like `2>&1` excluded) and `tee` operands.
+ */
+function writtenPaths(command: string): string[] {
+  const written = [...command.matchAll(/(?:&|\d*)>[>|]?\s*("[^"]*"|'[^']*'|[^\s;&|()<>]+)/g)].map(
+    (match) => match[1]!.replace(/^["']|["']$/g, ""),
+  );
+  for (const words of simpleCommands(command)) {
+    const index = commandHeadIndex(words);
+    if (words[index] !== "tee") continue;
+    written.push(...words.slice(index + 1).filter((word) => !word.startsWith("-")));
+  }
+  return written;
+}
+
 /** True when the shell's reported `path` is something `command` executes, not writes. */
 function isExecutedPath(path: string, command: string): boolean {
   const expand = (value: string) => value.replace(/^~(?=$|\/)/, homedir());
   const reported = expand(path);
+  // A path the command also writes (`> ~/bin/tool && tool`) is a write block,
+  // whatever else the command does with it.
+  if (writtenPaths(command).some((word) => expand(word) === reported)) return false;
   return executedPaths(command).some((word) => {
     const candidate = expand(word);
     if (candidate === reported) return true;
@@ -220,13 +252,24 @@ function isExecutedPath(path: string, command: string): boolean {
  *     `bash file` / `source file`) is skipped — an exec denial is not a write.
  * Every matching line is considered, so a real write block later in the
  * output is still found after a skipped exec denial.
+ *
+ * Stdout and stderr are merged, so a command can merely *print* denial text
+ * (`gh pr view`, `cat build.log`, a doc comment). Only lines that START with
+ * the reporting tool (optionally behind an interpreter path such as
+ * `/bin/bash:` or a script name such as `./build.sh:`, or the
+ * `Error: Command failed with OS-level sandbox restriction: ` prefix the
+ * registered bash tool adds) count, and a captured path containing `<`, `>`
+ * or unquoted whitespace is rejected as prose/placeholder text.
  */
 export function extractBlockedWritePath(output: string, command?: string): string | null {
   const pattern =
-    /(bash|sh|cat|cp|mv|touch|tee|npm|yarn|pip|cargo|gradle|maven|curl|wget|git|make|cmake):(?:\s+line\s+\d+:)?\s+([^\s:][^:]*?): Operation not permitted/gi;
+    /^(?:Error: Command failed with OS-level sandbox restriction: )?\S*?(bash|sh|cat|cp|mv|touch|tee|npm|yarn|pip|cargo|gradle|maven|curl|wget|git|make|cmake):(?:[ \t]+line[ \t]+\d+:)?[ \t]+([^\s:][^:\n]*?): Operation not permitted/gim;
   for (const match of output.matchAll(pattern)) {
-    const path = match[2]!.replace(/^["'`]|["'`]$/g, "").trim();
-    if (!path || isSystemPath(path)) continue;
+    const raw = match[2]!.trim();
+    const quoted = /^(["'`]).*\1$/.test(raw);
+    const path = raw.replace(/^["'`]|["'`]$/g, "").trim();
+    if (!path || /[<>]/.test(path) || (!quoted && /\s/.test(path))) continue;
+    if (isSystemPath(path)) continue;
     const shellReported = /^(?:bash|sh)$/i.test(match[1]!);
     if (shellReported && command !== undefined && isExecutedPath(path, command)) continue;
     return path;
