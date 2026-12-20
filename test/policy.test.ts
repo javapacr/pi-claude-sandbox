@@ -242,3 +242,98 @@ test("extractBlockedWritePath: no match returns null", () => {
   assert.equal(extractBlockedWritePath("EACCES: permission denied"), null);
   assert.equal(extractBlockedWritePath(""), null);
 });
+
+test("extractBlockedWritePath: system binary paths are exec denials, never write blocks", () => {
+  assert.equal(extractBlockedWritePath("bash: /bin/ps: Operation not permitted"), null);
+  assert.equal(extractBlockedWritePath("bash: /bin/ps: Operation not permitted", "ps aux"), null);
+  assert.equal(extractBlockedWritePath("sh: /usr/bin/env: Operation not permitted"), null);
+  assert.equal(extractBlockedWritePath("bash: /sbin/ifconfig: Operation not permitted"), null);
+  assert.equal(extractBlockedWritePath("bash: /usr/sbin/lsof: Operation not permitted"), null);
+  assert.equal(extractBlockedWritePath("bash: /System/Library/x: Operation not permitted"), null);
+  // Only the exact directories: a lookalike prefix is still a candidate.
+  assert.equal(
+    extractBlockedWritePath("bash: /binaries/out.txt: Operation not permitted"),
+    "/binaries/out.txt",
+  );
+});
+
+test("extractBlockedWritePath: an executed command path is not a write block", () => {
+  const command = "printf 'attempt\\n' >> /some/dir/attempts; /some/dir/blocked.sh";
+  assert.equal(
+    extractBlockedWritePath("bash: /some/dir/blocked.sh: Operation not permitted", command),
+    null,
+  );
+  assert.equal(
+    extractBlockedWritePath(
+      "bash: line 1: /tmp/x/blocked.sh: Operation not permitted",
+      `printf 'attempt\\n' >> "/tmp/x/attempts"; "/tmp/x/blocked.sh"`,
+    ),
+    null,
+  );
+  // Script operand of a shell / source, and argv[0] after env assignments.
+  assert.equal(
+    extractBlockedWritePath("bash: ./run.sh: Operation not permitted", "bash -e ./run.sh"),
+    null,
+  );
+  assert.equal(
+    extractBlockedWritePath("bash: ./env.sh: Operation not permitted", "source ./env.sh && make"),
+    null,
+  );
+  assert.equal(
+    extractBlockedWritePath("bash: /opt/tool: Operation not permitted", "FOO=1 exec /opt/tool"),
+    null,
+  );
+  // A bare name the shell resolved through $PATH.
+  assert.equal(
+    extractBlockedWritePath("bash: /opt/homebrew/bin/jq: Operation not permitted", "jq . f"),
+    null,
+  );
+});
+
+test("extractBlockedWritePath: redirect and tool write blocks still return the path", () => {
+  assert.equal(
+    extractBlockedWritePath(
+      "bash: /path/out.txt: Operation not permitted",
+      "echo hi > /path/out.txt",
+    ),
+    "/path/out.txt",
+  );
+  assert.equal(
+    extractBlockedWritePath(
+      "bash: line 1: /path/log: Operation not permitted",
+      "/some/dir/tool.sh >> /path/log",
+    ),
+    "/path/log",
+  );
+  assert.equal(
+    extractBlockedWritePath("touch: /path/new: Operation not permitted", "touch /path/new"),
+    "/path/new",
+  );
+  assert.equal(
+    extractBlockedWritePath("cp: /dest/file: Operation not permitted", "cp src /dest/file"),
+    "/dest/file",
+  );
+  // Without the command the legacy redirect detection is unchanged.
+  assert.equal(
+    extractBlockedWritePath("bash: /path/out.txt: Operation not permitted"),
+    "/path/out.txt",
+  );
+  // A redirect inside a nested script is reported with the script's prefix.
+  assert.equal(
+    extractBlockedWritePath(
+      "./build.sh: line 3: /out/artifact: Operation not permitted",
+      "./build.sh",
+    ),
+    "/out/artifact",
+  );
+});
+
+test("extractBlockedWritePath: a later write block is found past a skipped exec denial", () => {
+  assert.equal(
+    extractBlockedWritePath(
+      "bash: /bin/ps: Operation not permitted\nbash: /path/out.txt: Operation not permitted",
+      "ps > /path/out.txt",
+    ),
+    "/path/out.txt",
+  );
+});

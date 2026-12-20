@@ -51,6 +51,14 @@ export interface WriteGrantContext {
   writePromptHooks: (path: string, cwd: string) => PermissionRequestHooks;
   refreshSandbox: (cwd: string) => Promise<void>;
   originalCommands: Map<string, string>;
+  /**
+   * Sandbox policy generation each bash tool call was wrapped under, stashed
+   * next to `originalCommands`. Compared with `policyGeneration()` to tell
+   * whether the policy actually changed since the command ran.
+   */
+  commandPolicyGenerations: Map<string, number>;
+  /** Current policy generation; bumped whenever a refresh changes the sandbox config. */
+  policyGeneration: () => number;
   autoRetried: Set<string>;
 }
 
@@ -69,7 +77,11 @@ export type BlockedWriteOutcome =
  *   - pass-through: user denied / no block — keep the original output.
  *   - result: a replacement tool result (denyWrite hint or a successful
  *     auto-retry output).
- *   - allow: already in allowWrite; grant applied, re-run the command.
+ *   - allow: already in allowWrite AND the sandbox policy changed since the
+ *     command was wrapped (a grant landed while it ran); re-run the command.
+ *     When the path was already writable under the policy the command ran
+ *     with, a re-run cannot help and would repeat the command's earlier side
+ *     effects, so that case is pass-through instead.
  *   - granted-fallback: grant applied but the auto-retry still hit a block.
  */
 export async function handleBlockedWrite(
@@ -79,7 +91,12 @@ export async function handleBlockedWrite(
   toolCallId: string,
 ): Promise<BlockedWriteOutcome> {
   const cwd = ctx.cwd;
-  const blockedPathRaw = extractBlockedWritePath(output);
+  // The user's original (unwrapped) command lets the classifier tell an
+  // exec/read denial of a path the command runs from a write to it.
+  const originalCommand = g.originalCommands.get(toolCallId);
+  const ranUnderGeneration = g.commandPolicyGenerations.get(toolCallId);
+  g.commandPolicyGenerations.delete(toolCallId);
+  const blockedPathRaw = extractBlockedWritePath(output, originalCommand);
   if (blockedPathRaw === null) {
     // No block detected — release the stash so we don't leak memory.
     g.originalCommands.delete(toolCallId);
@@ -134,13 +151,23 @@ export async function handleBlockedWrite(
   if (writePermission.action === "allow") {
     g.originalCommands.delete(toolCallId);
     await g.refreshSandbox(cwd);
+    // The path is writable under the current policy. Re-running only helps if
+    // the command was wrapped under an OLDER policy that lacked it (e.g. a
+    // grant from a concurrent prompt landed while this command ran): the new
+    // run then executes under the policy that now allows the write. If the
+    // policy is unchanged since the command was wrapped, the "block" was not
+    // caused by allowWrite (an exec/read denial, or a denial we misread) and
+    // a re-run would just repeat the command's side effects — keep the
+    // original output instead. Unknown generation → never re-run.
+    const policyChanged =
+      ranUnderGeneration !== undefined && g.policyGeneration() > ranUnderGeneration;
+    if (!policyChanged) return { kind: "pass-through" };
     return { kind: "allow", blockedPath: path };
   }
 
   // granted — auto-retry the original command once with the new policy. If it
   // still blocks or throws, fall through so the caller can re-run / surface a
   // hint and let the LLM grant the next path.
-  const originalCommand = g.originalCommands.get(toolCallId);
   const alreadyRetried = g.autoRetried.has(toolCallId);
   if (originalCommand && !alreadyRetried) {
     g.autoRetried.add(toolCallId);
@@ -149,7 +176,7 @@ export async function handleBlockedWrite(
       const retry = await retryBashCommand(g.manager, originalCommand, cwd, ctxSignal);
       // If retry STILL produced a sandbox block, fall through so the caller
       // can surface a hint (the user can keep granting).
-      const stillBlocked = extractBlockedWritePath(retry.output) !== null;
+      const stillBlocked = extractBlockedWritePath(retry.output, originalCommand) !== null;
       if (!stillBlocked) {
         ctx.ui.notify(
           `✓ Auto-retried "${path}" after grant (exit ${retry.exitCode ?? "?"})`,
@@ -223,7 +250,24 @@ export function wireHookMode(
     if (outcome.kind === "result") {
       return outcome.result;
     }
-    // allow / granted-fallback: the grant is in effect but the command is still
+    if (outcome.kind === "allow") {
+      // The path became writable after this command was wrapped (a grant
+      // landed meanwhile). Hook mode cannot re-run the host's bash tool, so
+      // tell the LLM a rerun will now pass the sandbox.
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text:
+              output +
+              `\n\n[Sandbox] Write access to "${outcome.blockedPath}" was granted while this command ran. ` +
+              `Rerun the command to use it.`,
+          },
+        ],
+        isError: true,
+      };
+    }
+    // granted-fallback: the grant is in effect but the command is still
     // blocked. Surface the granted path AND the latest output so the LLM can
     // decide whether to retry, narrow the command, or ask the user.
     return {

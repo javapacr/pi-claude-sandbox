@@ -143,19 +143,95 @@ export function canonicalizePath(filePath: string, baseCwd: string = process.cwd
 }
 
 /**
+ * System binary directories. A sandbox denial on a path under one of these is
+ * an exec/read denial (e.g. `bash: /bin/ps: Operation not permitted` when the
+ * profile forbids running `ps`), never a write the user could sensibly grant.
+ */
+const SYSTEM_PATH_PREFIXES = ["/bin", "/sbin", "/usr/bin", "/usr/sbin", "/System"];
+
+function isSystemPath(path: string): boolean {
+  return SYSTEM_PATH_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
+}
+
+// Prefixes that wrap a command without being its argv[0].
+const COMMAND_WRAPPERS = new Set(["exec", "command", "env", "nohup", "time", "nice", "builtin"]);
+// Words whose first operand is a script the shell reads and runs.
+const SCRIPT_RUNNERS = new Set(["bash", "sh", "zsh", "dash", "ksh", "source", "."]);
+
+/**
+ * Paths a command line executes: each simple command's argv[0] (after env
+ * assignments and wrappers such as `exec`/`env`), plus the script operand of
+ * `bash file`, `sh file`, `source file` and `. file`. Lexing is deliberately
+ * rough (quotes stripped, no expansion); it only needs to recognise the
+ * literal path the shell echoes back in its "Operation not permitted" line.
+ */
+function executedPaths(command: string): string[] {
+  const executed: string[] = [];
+  for (const segment of command.split(/&&|\|\||[;&|\n()]/)) {
+    const words = (segment.match(/"[^"]*"|'[^']*'|[^\s]+/g) ?? []).map((word) =>
+      word.replace(/^["']|["']$/g, ""),
+    );
+    let index = 0;
+    while (
+      index < words.length &&
+      (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[index]!) || COMMAND_WRAPPERS.has(words[index]!))
+    ) {
+      index++;
+    }
+    const head = words[index];
+    if (!head || head.startsWith(">") || head.startsWith("<")) continue;
+    executed.push(head);
+    if (SCRIPT_RUNNERS.has(head)) {
+      const operand = words.slice(index + 1).find((word) => !word.startsWith("-"));
+      if (operand) executed.push(operand);
+    }
+  }
+  return executed;
+}
+
+/** True when the shell's reported `path` is something `command` executes, not writes. */
+function isExecutedPath(path: string, command: string): boolean {
+  const expand = (value: string) => value.replace(/^~(?=$|\/)/, homedir());
+  const reported = expand(path);
+  return executedPaths(command).some((word) => {
+    const candidate = expand(word);
+    if (candidate === reported) return true;
+    // A bare name is resolved through $PATH, and the shell reports the
+    // resolved path (`ps` → `bash: /bin/ps: …`).
+    return !candidate.includes("/") && basename(reported) === candidate;
+  });
+}
+
+/**
  * Extract a path from a bash/sh "Operation not permitted" OS sandbox error,
  * including child tools (cat, cp, mv, touch, tee, npm, yarn, pip, cargo,
  * gradle, maven, curl, wget, git, make, cmake) and an optional `line N:`
  * prefix. Returns the path exactly as written in the redirect (absolute,
  * relative, or ~-prefixed) so callers can canonicalize it against their cwd.
- * Null when no block is detected.
+ * Null when no write block is detected.
+ *
+ * Not every such line is a write block. The shell prints the same
+ * `bash: <path>: Operation not permitted` when the sandbox denies *executing
+ * or reading* `<path>` as when it denies a `>`/`>>` redirect to it, so:
+ *   - paths under system binary dirs (/bin, /sbin, /usr/bin, /usr/sbin,
+ *     /System) are never returned — those are exec denials (backlog item4);
+ *   - when `command` (the user's original, unwrapped command) is given, a
+ *     shell-reported path the command executes (argv[0], or the script of
+ *     `bash file` / `source file`) is skipped — an exec denial is not a write.
+ * Every matching line is considered, so a real write block later in the
+ * output is still found after a skipped exec denial.
  */
-export function extractBlockedWritePath(output: string): string | null {
-  const match = output.match(
-    /(?:bash|sh|cat|cp|mv|touch|tee|npm|yarn|pip|cargo|gradle|maven|curl|wget|git|make|cmake):(?:\s+line\s+\d+:)?\s+([^\s:][^:]*?): Operation not permitted/i,
-  );
-  if (!match) return null;
-  return match[1].replace(/^["'`]|["'`]$/g, "").trim() || null;
+export function extractBlockedWritePath(output: string, command?: string): string | null {
+  const pattern =
+    /(bash|sh|cat|cp|mv|touch|tee|npm|yarn|pip|cargo|gradle|maven|curl|wget|git|make|cmake):(?:\s+line\s+\d+:)?\s+([^\s:][^:]*?): Operation not permitted/gi;
+  for (const match of output.matchAll(pattern)) {
+    const path = match[2]!.replace(/^["'`]|["'`]$/g, "").trim();
+    if (!path || isSystemPath(path)) continue;
+    const shellReported = /^(?:bash|sh)$/i.test(match[1]!);
+    if (shellReported && command !== undefined && isExecutedPath(path, command)) continue;
+    return path;
+  }
+  return null;
 }
 
 // Resolve a glob pattern to absolute form without expanding it.
