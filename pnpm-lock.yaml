@@ -21,8 +21,8 @@ importers:
   .:
     dependencies:
       '@carderne/sandbox-runtime':
-        specifier: ^0.0.81
-        version: 0.0.81
+        specifier: github:javapacr/sandbox-runtime#ce6854cb6bb8e144c7fd1d36ec5ef336b112067c
+        version: https://codeload.github.com/javapacr/sandbox-runtime/tar.gz/ce6854cb6bb8e144c7fd1d36ec5ef336b112067c
       typebox:
         specifier: '*'
         version: 1.1.38
@@ -144,8 +144,9 @@ packages:
     resolution: {integrity: sha512-Nq8OhGWiZIZGV6hLHoyAKLLcJihP/xFeBMGJoUrxTX2psI8dCifzLhZISFb+VWS3wFMRDmCGw5R+dOySCqPLhw==}
     engines: {node: '>=6.9.0'}
 
-  '@carderne/sandbox-runtime@0.0.81':
-    resolution: {integrity: sha512-gidW0GnRD57CdZkggxkTYIYs3iPrzqRSR0116LEJq54OyHGIR7RxXO+wHWg9OPrBlivEDVRTn6URQKHX82ZfjQ==}
+  '@carderne/sandbox-runtime@https://codeload.github.com/javapacr/sandbox-runtime/tar.gz/ce6854cb6bb8e144c7fd1d36ec5ef336b112067c':
+    resolution: {gitHosted: true, integrity: sha512-u1/TkZJ6gAT0ruOkyeFEeXGzqeFCI8OG08sifHKqgXz1E0c/E+RgzosMxRKCtM58t+2TxQb8tnRMgp71Zei9Rg==, tarball: https://codeload.github.com/javapacr/sandbox-runtime/tar.gz/ce6854cb6bb8e144c7fd1d36ec5ef336b112067c}
+    version: 0.0.82
     engines: {node: '>=20.11.0'}
     hasBin: true
 
@@ -1214,7 +1215,7 @@ snapshots:
 
   '@babel/runtime@7.29.7': {}
 
-  '@carderne/sandbox-runtime@0.0.81':
+  '@carderne/sandbox-runtime@https://codeload.github.com/javapacr/sandbox-runtime/tar.gz/ce6854cb6bb8e144c7fd1d36ec5ef336b112067c':
     dependencies:
       '@pondwader/socks5-server': 1.0.10
       commander: 12.1.0
