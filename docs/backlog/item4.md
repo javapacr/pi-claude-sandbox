@@ -21,4 +21,4 @@ The same misclassification makes the upstream acceptance test `blocked execution
 
 ## Evidence / log
 
-- 2026-12-20 — fix on branch `fix/d6-exec-denial-not-write-block` (PR link below); classifier + no-silent-re-run, unit tests in `test/policy.test.ts` and `test/write-grant.test.ts`. macOS acceptance (`session-isolation.test.ts` 5/5 unsandboxed) pending maintainer run.
+- 2026-12-20 — fix in [PR #6](https://github.com/javapacr/pi-claude-sandbox/pull/6) (`fix/d6-exec-denial-not-write-block`); classifier + no-silent-re-run, unit tests in `test/policy.test.ts` and `test/write-grant.test.ts`. macOS acceptance (`session-isolation.test.ts` 5/5 unsandboxed) pending maintainer run.
