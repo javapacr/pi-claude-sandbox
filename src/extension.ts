@@ -92,6 +92,13 @@ export default function (pi: ExtensionAPI) {
   // exactly once per tool call with the newly granted policy.
   const originalCommandsByToolCallId = new Map<string, string>();
   const autoRetriedToolCallIds = new Set<string>();
+  // Sandbox policy generation: bumped whenever refreshSandbox actually changes
+  // the applied config. Each bash tool call stashes the generation it was
+  // wrapped under, so the grant flow can tell whether a re-run would execute
+  // under a different policy (see handleBlockedWrite's "allow" outcome).
+  let policyGeneration = 0;
+  let appliedPolicyKey: string | undefined;
+  const commandPolicyGenerations = new Map<string, number>();
   // Set when hook mode is active. The main bash tool_call handler calls this at
   // the END of its bash branch, so stamping runs before the wrap mutation
   // within a single handler (see wireHookMode in hook-mode.ts).
@@ -105,10 +112,18 @@ export default function (pi: ExtensionAPI) {
     decideReadPolicy(path, effectiveReadPaths(cwd), config.filesystem?.denyRead ?? [], cwd);
   const effectiveWritePaths = (cwd: string) => effectiveAllowances(cwd).writePaths;
 
+  const policyKey = (cwd: string) =>
+    JSON.stringify({ cwd, config: loadConfig(cwd, projectTrusted), allowances });
+
   async function refreshSandbox(cwd: string): Promise<void> {
     if (!sandboxInitialized) return;
     try {
       updateSandboxConfig(sandboxManager, loadConfig(cwd, projectTrusted), allowances, cwd);
+      const key = policyKey(cwd);
+      if (key !== appliedPolicyKey) {
+        appliedPolicyKey = key;
+        policyGeneration++;
+      }
     } catch (error) {
       console.error(`Warning: Failed to update sandbox configuration: ${error}`);
     }
@@ -194,6 +209,7 @@ export default function (pi: ExtensionAPI) {
       resetPermissionPrompts(pi);
       sandboxEnabled = true;
       sandboxInitialized = true;
+      appliedPolicyKey = policyKey(ctx.cwd);
       armKeepAlive(); // I-1: keep the host event loop warm so the manager stays valid
       warnIfAllDomainsAllowed(ctx, config);
       warnIfLinuxUnenforcedGlobs(ctx, config);
@@ -402,6 +418,8 @@ export default function (pi: ExtensionAPI) {
     writePromptHooks: (path, cwd) => promptHooks("write", path, cwd),
     refreshSandbox,
     originalCommands: originalCommandsByToolCallId,
+    commandPolicyGenerations,
+    policyGeneration: () => policyGeneration,
     autoRetried: autoRetriedToolCallIds,
   };
 
@@ -470,6 +488,10 @@ export default function (pi: ExtensionAPI) {
             return outcome.result;
           }
           if (outcome.kind === "allow") {
+            // Only returned when the sandbox policy changed after this command
+            // was wrapped (a grant landed while it ran), so the re-run executes
+            // under a policy that now allows the write. An already-writable
+            // path under an unchanged policy comes back as pass-through.
             return runBash();
           }
           // granted-fallback: grant took effect but the auto-retry still hit a
@@ -567,6 +589,11 @@ export default function (pi: ExtensionAPI) {
         }
       }
 
+      // Record the policy generation AFTER the domain prompts: a domain grant
+      // above refreshes the sandbox (bumping the generation) before the command
+      // is wrapped, and must not count as "policy changed since it ran".
+      commandPolicyGenerations.set(event.toolCallId, policyGeneration);
+
       // D10 hook mode: wrap the command AFTER the stamp/stash/domain checks so
       // stamping stays first within this one handler. No-op in registered mode.
       await mutateStep?.(event, ctx);
@@ -642,9 +669,11 @@ export default function (pi: ExtensionAPI) {
       .filter((c): c is { type: "text"; text: string } => c.type === "text")
       .map((c) => c.text)
       .join("\n");
-    // No block detected: release the stash so it doesn't leak.
-    if (extractBlockedWritePath(output) === null) {
+    // No write block detected: release the stash so it doesn't leak.
+    const originalCommand = originalCommandsByToolCallId.get(event.toolCallId);
+    if (extractBlockedWritePath(output, originalCommand) === null) {
       originalCommandsByToolCallId.delete(event.toolCallId);
+      commandPolicyGenerations.delete(event.toolCallId);
     }
   });
 

@@ -9,6 +9,7 @@ Carried to the unified lineage 2026-09-12 (reunification with carderne/pi-sandbo
 | [item1](item1.md) | Env deny-scrub: strip credential env vars from sandboxed subprocesses | ready — re-base pending on unified | S–M |
 | [item2](item2.md) | Sentinel + proxy credential masking (TLS-terminating MITM) | parked (needs concrete driver) | L–XL |
 | [item3](item3.md) | Env-scrub coverage gap: hooks + MCP server spawns (pi-core) | upstream-candidate (file against carderne/pi-sandbox) | S (to file) |
+| [item4](item4.md) | Exec denial misread as a write block (`/bin/ps` auto-granted into allowWrite) | fix in review ([PR #6](https://github.com/javapacr/pi-claude-sandbox/pull/6)) — sandbox.json cleanup is the user's call | S |
 
 ## Considered and dismissed (do not re-derive)
 

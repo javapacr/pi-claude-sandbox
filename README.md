@@ -290,7 +290,7 @@ This repo is a fork rebuilt on [carderne/pi-sandbox](https://github.com/carderne
 
 - **Fork identity**: package name `pi-claude-sandbox`, v0.9.1, javapacr repo URLs.
 - **Keep-alive, timeouts and SOCKS-readiness** hardening, plus `GIT_SSH_COMMAND` routing for git over ssh on macOS.
-- **Retry-after-grant**: a bash write blocked by the sandbox prompts for `allowWrite` and auto-retries once, with a richer set of blocked-write regexes. Upstream removed this inference in #112 (see "What it does" above); the fork keeps it deliberately.
+- **Retry-after-grant**: a bash write blocked by the sandbox prompts for `allowWrite` and auto-retries once, with a richer set of blocked-write regexes. Upstream removed this inference in #112 (see "What it does" above); the fork keeps it deliberately. It fires only on write denials (an exec/read denial, such as a path the command runs or anything under `/bin`, `/usr/bin` or `/System`, never prompts), and it never re-runs a command whose path was already writable under the policy it ran with.
 - **Hook mode** (`compat.registerBashTool: false` in the global `sandbox.json`) for coexisting with other extensions that register a bash tool.
 - **`ORIGINAL_COMMAND_SYMBOL` stamp** of the original bash command on `event.input` before sandbox-wrapping.
 - **Tildified config paths** in UI display strings.
