@@ -355,6 +355,15 @@ test("extractBlockedWritePath: denial text a command merely prints is not a writ
     extractBlockedWritePath("log: see bash: /repo/x.sh: Operation not permitted", "cat build.log"),
     null,
   );
+  // A colon-joined label before the tool name is printed text, not a tool prefix.
+  assert.equal(
+    extractBlockedWritePath("log:bash: /repo/x.sh: Operation not permitted", "cat build.log"),
+    null,
+  );
+  assert.equal(
+    extractBlockedWritePath("2026-12-22T10:00:00Z:bash: /repo/x.sh: Operation not permitted"),
+    null,
+  );
   // Placeholder or prose captures are rejected even at line start.
   assert.equal(extractBlockedWritePath("bash: <root>/x: Operation not permitted"), null);
   assert.equal(
@@ -364,6 +373,10 @@ test("extractBlockedWritePath: denial text a command merely prints is not a writ
 });
 
 test("extractBlockedWritePath: line-start forms still match", () => {
+  assert.equal(
+    extractBlockedWritePath("./build.sh: line 3: /path/out.txt: Operation not permitted"),
+    "/path/out.txt",
+  );
   assert.equal(
     extractBlockedWritePath("ok\n/bin/bash: line 1: /path/out.txt: Operation not permitted\n"),
     "/path/out.txt",

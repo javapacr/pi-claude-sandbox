@@ -258,12 +258,13 @@ function isExecutedPath(path: string, command: string): boolean {
  * the reporting tool (optionally behind an interpreter path such as
  * `/bin/bash:` or a script name such as `./build.sh:`, or the
  * `Error: Command failed with OS-level sandbox restriction: ` prefix the
- * registered bash tool adds) count, and a captured path containing `<`, `>`
+ * registered bash tool adds) count. That prefix holds no `:`, so a printed
+ * `log:bash: …` line does not count. A captured path containing `<`, `>`
  * or unquoted whitespace is rejected as prose/placeholder text.
  */
 export function extractBlockedWritePath(output: string, command?: string): string | null {
   const pattern =
-    /^(?:Error: Command failed with OS-level sandbox restriction: )?\S*?(bash|sh|cat|cp|mv|touch|tee|npm|yarn|pip|cargo|gradle|maven|curl|wget|git|make|cmake):(?:[ \t]+line[ \t]+\d+:)?[ \t]+([^\s:][^:\n]*?): Operation not permitted/gim;
+    /^(?:Error: Command failed with OS-level sandbox restriction: )?[^\s:]*?(bash|sh|cat|cp|mv|touch|tee|npm|yarn|pip|cargo|gradle|maven|curl|wget|git|make|cmake):(?:[ \t]+line[ \t]+\d+:)?[ \t]+([^\s:][^:\n]*?): Operation not permitted/gim;
   for (const match of output.matchAll(pattern)) {
     const raw = match[2]!.trim();
     const quoted = /^(["'`]).*\1$/.test(raw);
